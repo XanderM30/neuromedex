@@ -23,7 +23,7 @@ class _MedicationScreenState extends State<MedicationScreen>
   late File _controlFile;
   late File _tokensFile;
 
-  late Interpreter _interpreter;
+  Interpreter? _interpreter;
   List<Map<String, dynamic>> _medicamentos = [];
   List<String> _tokens = [];
   List<Map<String, dynamic>> _resultados = [];
@@ -49,7 +49,19 @@ class _MedicationScreenState extends State<MedicationScreen>
   void initState() {
     super.initState();
     _setupAnimations();
+    _cardController.forward();
     _initFiles();
+  }
+
+  @override
+  void dispose() {
+    _interpreter?.close();
+
+    _gradientController.dispose();
+    _cardController.dispose();
+    _controller.dispose();
+
+    super.dispose();
   }
 
   void _setupAnimations() {
@@ -181,9 +193,10 @@ class _MedicationScreenState extends State<MedicationScreen>
     // Ejecutar la red neuronal
     List<List<double>> output = List.generate(
       1,
-      (_) => List.filled(_medicamentos.length, 0.0),
+      (_) => List
+      .filled(_medicamentos.length, 0.0),
     );
-    _interpreter.run([inputVector], output);
+    _interpreter?.run([inputVector], output);
 
     // Encontrar el medicamento cuya predicción sea máxima y además coincida en nombre
     double maxProb = -1;
@@ -275,34 +288,30 @@ class _MedicationScreenState extends State<MedicationScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  FadeTransition(
-                    opacity: _fadeAnimation,
-                    child: SlideTransition(
-                      position: _slideAnimation,
-                      child: Column(
-                        children: [
-                          Text(
-                            "💊 Buscador inteligente",
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.poppins(
-                              fontSize: 26,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.teal.shade800,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            "Encuentra información médica confiable al instante",
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.poppins(
-                              fontSize: 14,
-                              color: Colors.teal.shade600,
-                            ),
-                          ),
-                        ],
+                  const SizedBox(height: 20),
+                  Column(
+                    children: [
+                      Text(
+                        "Buscador inteligente",
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.poppins(
+                          fontSize: 26,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.teal.shade800,
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 6),
+                      Text(
+                        "Encuentra información médica confiable al instante",
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          color: Colors.teal.shade600,
+                        ),
+                      ),
+                    ],
                   ),
+
                   const SizedBox(height: 8),
                   Text(
                     "Busca tu medicamento",

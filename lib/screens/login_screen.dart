@@ -65,7 +65,8 @@ class _LoginScreenState extends State<LoginScreen>
         );
 
         // Aquí puedes navegar a tu pantalla principal
-        Navigator.pushReplacementNamed(context, '/home');
+        Navigator.pushReplacementNamed(context, '/main');
+        //Navigator.pushReplacementNamed(context, '/home');
       }
     } on FirebaseAuthException catch (e) {
       String message;

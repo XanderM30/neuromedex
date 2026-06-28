@@ -196,7 +196,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 if (_showText || _expandAnimation.value > 200)
                   Center(
                     child: FadeTransition(
-                      opacity: _fadeTextAnimation,
+                      opacity: _fadeTextAnimation, 
                       child: ScaleTransition(
                         scale: _fadeTextAnimation,
                         child: Text(

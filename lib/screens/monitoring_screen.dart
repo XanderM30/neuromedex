@@ -267,7 +267,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       ),
     );
 
-    var bool = await Printing.layoutPdf(onLayout: (format) async => pdf.save());
+    await Printing.layoutPdf(onLayout: (format) async => pdf.save());
   }
 
   // -------------------- LISTA HISTORIAL --------------------

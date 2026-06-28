@@ -96,7 +96,6 @@ class _RegisterScreenState extends State<RegisterScreen>
       await Future.delayed(const Duration(seconds: 2));
       if (!mounted) return;
 
-      // 🔹 Redirige al login
       Navigator.pushReplacementNamed(context, '/login');
     } on FirebaseAuthException catch (e) {
       setState(() {

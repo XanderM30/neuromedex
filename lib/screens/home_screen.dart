@@ -1,18 +1,19 @@
-import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:lottie/lottie.dart';
-import 'package:carousel_slider/carousel_slider.dart';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
-import 'dart:io';
 import 'dart:convert';
-import 'package:tflite_flutter/tflite_flutter.dart';
-import 'package:logger/logger.dart';
+import 'dart:io';
+
+import 'package:carousel_slider/carousel_slider.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_tts/flutter_tts.dart';
-import 'medication_screen.dart';
-import 'monitoring_screen.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import 'package:logger/logger.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:tflite_flutter/tflite_flutter.dart';
+
+//import 'medication_screen.dart';
+//import 'monitoring_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -49,13 +50,13 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       ..setVolume(1.0)
       ..setPitch(1.0);
 
-    final user = FirebaseAuth.instance.currentUser;
-    if (user != null) {}
-
     _gradientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 5),
     )..repeat(reverse: true);
+
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {}
 
     _backgroundAnimation = ColorTween(
       begin: Colors.white,
@@ -77,9 +78,12 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       end: 1,
     ).animate(_greetingController);
     _greetingController.forward();
-    _checkAndUpdateModel();
-  }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndUpdateModel();
+    });
+  } //
 
+  // Esta función es la que se encarga de verificar si hay una nueva versión del modelo de TensorFlow Lite disponible en GitHub. Si hay una nueva versión o si el modelo no existe localmente, lo descarga y lo guarda en el almacenamiento del dispositivo. Luego, carga el modelo en memoria y también carga los datos de enfermedades desde un archivo JSON, ya sea desde la red o desde los assets locales. Finalmente, muestra un mensaje al usuario indicando que el modelo y las enfermedades han sido cargados correctamente.
   Future<void> _checkAndUpdateModel() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
@@ -117,7 +121,6 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           debugPrint("No se pudo descargar modelo");
         }
       }
-
       final jsonFile = File('${dir.path}/control_red.json');
       if (needUpdate || !jsonFile.existsSync()) {
         try {
@@ -147,8 +150,13 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           debugPrint("Error cargando modelo: $e");
         }
       }
-      if (_interpreter != null) setState(() => _isModelReady = true);
+if (!mounted) return;
 
+if (_interpreter != null) {
+  setState(() {
+    _isModelReady = true;
+  });
+} 
       String jsonString = jsonFile.existsSync()
           ? await jsonFile.readAsString()
           : await rootBundle.loadString('assets/control_red.json');
@@ -167,23 +175,24 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         }
       }
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("🆕 Modelo y enfermedades cargados!")),
-        );
-      }
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.showSnackBar(
+        const SnackBar(content: Text("🆕 Modelo y enfermedades cargados!")),
+      );
     } catch (e) {
       debugPrint("Error actualizando modelo: $e");
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Error actualizando modelo: $e")),
-        );
-      }
+      if (!mounted) return;
+
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.showSnackBar(
+        SnackBar(content: Text("Error actualizando modelo: $e")),
+      );
     }
     _greetingController.forward();
   }
 
-  // Simulación de animación de bienvenida
+  // Esta función es la que se encarga de analizar los síntomas ingresados por el usuario y generar las predicciones utilizando el modelo de TensorFlow Lite. Primero, normaliza el texto de entrada para mejorar la coincidencia con los síntomas del dataset. Luego, crea un vector de entrada basado en la presencia de síntomas y ejecuta el modelo para obtener las predicciones, que finalmente se muestran al usuario y se leen en voz alta.
   Future<void> analyzeSymptoms() async {
     if (!_isModelReady || _interpreter == null) return;
 
@@ -254,17 +263,25 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       result += "$name: $value%\n";
     }
 
-    setState(() => _predictionResult = result.trim());
-    await _flutterTts.speak(_predictionResult);
+if (!mounted) return;
+
+setState(() {
+  _predictionResult = result.trim();
+});    await _flutterTts.speak(_predictionResult);
   }
 
-  // Simulación de animación de bienvenida
   @override
   void dispose() {
     _gradientController.dispose();
-    _greetingController.dispose();
+    //_greetingController.dispose();
+
+    _flutterTts.stop();
+
     _symptomController.dispose();
+
     _interpreter?.close();
+    _interpreter = null;
+
     super.dispose();
   }
 
@@ -349,85 +366,6 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     "Realiza chequeos médicos anuales",
   ];
 
-  Widget buildFeatureGrid() {
-    final features = [
-      {'title': 'Medicación', 'icon': 'assets/lottie/Pills.json'},
-      {'title': 'Monitoreo', 'icon': 'assets/lottie/Heart.json'},
-      {'title': 'Citas', 'icon': 'assets/lottie/Calendar.json'},
-      {'title': 'Recordatorios', 'icon': 'assets/lottie/Notification.json'},
-    ];
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 15,
-        mainAxisSpacing: 15,
-        childAspectRatio: 1,
-      ),
-      itemCount: features.length,
-      itemBuilder: (context, index) {
-        final item = features[index];
-        return InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: () {
-            if (item['title'] == 'Medicación') {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const MedicationScreen(),
-                ),
-              );
-            } else if (item['title'] == 'Monitoreo') {
-              // si el usuario da click en monitoreo, lo manda a la pantalla de monitoreo
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      const MonitoringScreen(), //builder sirve para construir la pantalla de monitoreo
-                ),
-              );
-            }
-          },
-          child: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Colors.teal.shade300, Colors.teal.shade500],
-              ),
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.teal.withValues(alpha: 0.3),
-                  blurRadius: 10,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Lottie.asset(item['icon']!, fit: BoxFit.contain),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    item['title']!,
-                    style: GoogleFonts.poppins(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget buildTipsCarousel() {
     return CarouselSlider(
       options: CarouselOptions(
@@ -499,7 +437,7 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: _backgroundAnimation.value ?? Colors.white,
+      //backgroundColor: _backgroundAnimation.value ?? Colors.white,
       appBar: AppBar(
         elevation: 0,
         backgroundColor: Colors.transparent,
@@ -517,6 +455,9 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         animation: _backgroundAnimation,
         builder: (context, child) {
           return Container(
+            width: double.infinity,
+            height: double.infinity,
+            color: _backgroundAnimation.value ?? Colors.white,
             padding: const EdgeInsets.all(16),
             child: SingleChildScrollView(
               child: Column(
@@ -555,7 +496,7 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   const SizedBox(height: 20),
 
                   // Carrusel de tips
-                  buildFeatureGrid(),
+                  //buildFeatureGrid(),
                   testTips.isNotEmpty ? const SizedBox(height: 5) : Container(),
                   if (testTips.isNotEmpty) buildTipsCarousel(),
                 ],
