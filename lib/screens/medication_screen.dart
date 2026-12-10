@@ -1,13 +1,11 @@
-import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
-import 'package:tflite_flutter/tflite_flutter.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-class MedicationScreen extends StatefulWidget {// Pantalla principal para buscar medicamentos usando una red neuronal local
+import '../controllers/medication_controller.dart';
+import '../services/autorizacion_sesion_service.dart';
+import 'recordatorios_medicacion_screen.dart';
+
+class MedicationScreen extends StatefulWidget {
   const MedicationScreen({super.key});
 
   @override
@@ -18,44 +16,40 @@ class _MedicationScreenState extends State<MedicationScreen>
     with TickerProviderStateMixin {
   final TextEditingController _controller = TextEditingController();
 
-  late File _modelFile;
-  late File _versionFile;
-  late File _controlFile;
-  late File _tokensFile;
+  late final MedicationController _medicationController;
 
-  Interpreter? _interpreter;
-  List<Map<String, dynamic>> _medicamentos = [];
-  List<String> _tokens = [];
-  List<Map<String, dynamic>> _resultados = [];
-  bool _loading = true;
-
-  // Animaciones
   late AnimationController _gradientController;
   late AnimationController _cardController;
+
   late Animation<Color?> _backgroundAnimation;
   late Animation<double> _fadeAnimation;
   late Animation<Offset> _slideAnimation;
 
-  final String modelUrl =
-      "https://raw.githubusercontent.com/XanderM30/RedNeuronalMedicamnetos/main/modelo_medicamentos.tflite";
-  final String versionUrl =
-      "https://raw.githubusercontent.com/XanderM30/RedNeuronalMedicamnetos/main/version.txt";
-  final String controlUrl =
-      "https://raw.githubusercontent.com/XanderM30/RedNeuronalMedicamnetos/main/control_medicamentos.json";
-  final String tokensUrl =
-      "https://raw.githubusercontent.com/XanderM30/RedNeuronalMedicamnetos/main/tokens.json";
-
   @override
   void initState() {
     super.initState();
+
+    _medicationController = MedicationController();
+    _medicationController.addListener(_onControllerChanged);
+
     _setupAnimations();
     _cardController.forward();
-    _initFiles();
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+
+    setState(() {});
+
+    if (!_medicationController.loading) {
+      _cardController.forward(from: 0);
+    }
   }
 
   @override
   void dispose() {
-    _interpreter?.close();
+    _medicationController.removeListener(_onControllerChanged);
+    _medicationController.dispose();
 
     _gradientController.dispose();
     _cardController.dispose();
@@ -91,148 +85,102 @@ class _MedicationScreenState extends State<MedicationScreen>
     ).animate(CurvedAnimation(parent: _cardController, curve: Curves.easeOut));
   }
 
-  Future<void> _initFiles() async {
-    setState(() => _loading = true);
+  // ============================================================
+  // BÚSQUEDA
+  // ============================================================
 
-    final dir = await getApplicationDocumentsDirectory();
-    _modelFile = File('${dir.path}/modelo_medicamentos.tflite');
-    _versionFile = File('${dir.path}/version.txt');
-    _controlFile = File('${dir.path}/control_medicamentos.json');
-    _tokensFile = File('${dir.path}/tokens.json');
-
-    if (!await _versionFile.exists()) await _versionFile.writeAsString('0');
-
-    await _checkAndUpdate();
-    await _loadModelAndControl();
-
-    setState(() => _loading = false);
+  Future<void> _buscarMedicamento() async {
+    await _medicationController.buscarMedicamento(_controller.text);
   }
 
-  // El método _checkAndUpdate verifica la versión local del modelo y los archivos de control, y los compara con la versión remota disponible en GitHub. Si la versión remota es más reciente o si alguno de los archivos necesarios no existe localmente, se descargan los archivos desde GitHub y se actualiza la versión local. Esto asegura que el usuario siempre tenga la última versión del modelo y los datos asociados sin necesidad de actualizar la aplicación desde la tienda.
-  Future<void> _checkAndUpdate() async {
-    int localVersion = int.tryParse(await _versionFile.readAsString()) ?? 0;
-    int remoteVersion = 0;
+  // ============================================================
+  // RESULTADOS
+  // ============================================================
 
-    try {
-      final res = await http.get(Uri.parse(versionUrl));
-      if (res.statusCode == 200) {
-        remoteVersion = int.tryParse(res.body.trim()) ?? 0;
-      }
-    } catch (e) {
-      if (kDebugMode) print("Error leyendo versión remota: $e");
-    }
-
-    if (remoteVersion > localVersion ||
-        !await _modelFile.exists() ||
-        !await _controlFile.exists() ||
-        !await _tokensFile.exists()) {
-      if (kDebugMode) print("⬆️ Descargando archivos necesarios...");
-
-      await _downloadFile(modelUrl, _modelFile);
-      await _downloadFile(controlUrl, _controlFile);
-      await _downloadFile(tokensUrl, _tokensFile);
-
-      await _versionFile.writeAsString(remoteVersion.toString());
-      if (kDebugMode) print("✅ Descarga completa");
-    } else {
-      if (kDebugMode) {
-        print("✅ Ya tienes la versión más reciente: $localVersion");
-      }
-    }
-  }
-
-  Future<void> _downloadFile(String url, File dest) async {
-    final res = await http.get(Uri.parse(url));
-    if (res.statusCode == 200) {
-      await dest.writeAsBytes(res.bodyBytes);
-    } else {
-      throw Exception("Error descargando archivo: $url");
-    }
-  }
-
-  Future<void> _loadModelAndControl() async {
-    _interpreter = Interpreter.fromFile(_modelFile);
-
-    String content = await _controlFile.readAsString();
-    _medicamentos = List<Map<String, dynamic>>.from(json.decode(content));
-
-    String tokensContent = await _tokensFile.readAsString();
-    _tokens = List<String>.from(
-      json.decode(tokensContent),
-    ); // esperamos un array de strings con los tokens usados para el input de la red neuronal
-  }
-
-  String _normalize(String s) {
-    s = s.toLowerCase();
-    s = s.replaceAll(RegExp(r'[áàä]'), 'a');
-    s = s.replaceAll(RegExp(r'[éèë]'), 'e');
-    s = s.replaceAll(RegExp(r'[íìï]'), 'i');
-    s = s.replaceAll(RegExp(r'[óòö]'), 'o');
-    s = s.replaceAll(RegExp(r'[úùü]'), 'u');
-    s = s.replaceAll(RegExp(r'[^a-z0-9 ]'), '');
-    return s;
-  }
-
-  void _buscarMedicamento(String input) {
-    if (input.isEmpty) {
-      setState(() => _resultados = []);
-      return;
-    }
-
-    input = _normalize(input);
-
-    // Construir vector de entrada para la red neuronal basado en tokens del nombre exacto
-    List<double> inputVector = List.filled(_tokens.length, 0.0);
-    for (int i = 0; i < _tokens.length; i++) {
-      // Solo activamos tokens que aparecen exactamente en el input
-      if (input.contains(_tokens[i])) {
-        inputVector[i] = 1.0;
-      }
-    }
-
-    // Ejecutar la red neuronal
-    List<List<double>> output = List.generate(
-      1,
-      (_) => List
-      .filled(_medicamentos.length, 0.0),
-    );
-    _interpreter?.run([inputVector], output);
-
-    // Encontrar el medicamento cuya predicción sea máxima y además coincida en nombre
-    double maxProb = -1;
-    int maxIndex = -1;
-
-    for (int i = 0; i < _medicamentos.length; i++) {
-      double prob = output[0][i];
-      // Normalizamos nombre del medicamento para comparación
-      String medName = _normalize(_medicamentos[i]["nombre"]);
-      if (prob > maxProb && medName.contains(input)) {
-        maxProb = prob;
-        maxIndex = i;
-      }
-    }
-
-    // Guardar solo el top-1 que coincida
-    List<Map<String, dynamic>> results = [];
-    if (maxIndex != -1 && maxProb > 0.01) {
-      results.add({
-        "medicamento": _medicamentos[maxIndex]["nombre"],
-        "probabilidad": (maxProb * 100).toStringAsFixed(1),
-        "info": _medicamentos[maxIndex],
-      });
-    }
-    _cardController.forward(from: 0);
-    setState(() => _resultados = results);
-  }
-
-  // Construir la UI para mostrar los resultados de búsqueda
   Widget _buildSearchResults() {
-    if (_resultados.isEmpty) {
-      return const Center(child: Text("No se encontraron medicamentos"));
+    if (_medicationController.loading) {
+      return Column(
+        children: [
+          const SizedBox(height: 30),
+          const CircularProgressIndicator(color: Colors.teal),
+          const SizedBox(height: 15),
+          Text(
+            'BETO está analizando el texto...',
+            style: GoogleFonts.poppins(
+              fontSize: 14,
+              color: Colors.teal.shade800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Conectando con NeuroMedX',
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              color: Colors.teal.shade600,
+            ),
+          ),
+        ],
+      );
     }
-    // Solo mostramos el medicamento con mayor probabilidad que además coincida en nombre
+
+    if (_medicationController.error != null) {
+      return Card(
+        color: Colors.red.shade50,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.error_outline, color: Colors.red.shade700),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _medicationController.error!,
+                  style: TextStyle(color: Colors.red.shade900),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (!_medicationController.hasSearched) {
+      return const SizedBox.shrink();
+    }
+
+    if (_medicationController.resultados.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            Icon(Icons.search_off, size: 42, color: Colors.teal.shade300),
+            const SizedBox(height: 8),
+            const Text(
+              'No se detectaron medicamentos en el texto.',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      );
+    }
+
     return Column(
-      children: _resultados.map((m) {
+      children: _medicationController.resultados.map((m) {
+        final medicamento = m['medicamento'];
+        final texto = m['texto'] ?? 'Sin nombre';
+        final confianza = m['confianza'];
+
+        final coincide = m['coincide_catalogo'] == true;
+
+        final medicamentoId = m['medicamento_id'];
+        final tipoCoincidencia = m['tipo_coincidencia'];
+        final estadoCatalogo = m['estado_catalogo'];
+
+        final double confianzaValor = confianza is num
+            ? confianza.toDouble()
+            : 0.0;
+
         return FadeTransition(
           opacity: _fadeAnimation,
           child: SlideTransition(
@@ -240,31 +188,80 @@ class _MedicationScreenState extends State<MedicationScreen>
             child: Card(
               margin: const EdgeInsets.symmetric(vertical: 8),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(14),
               ),
               elevation: 4,
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      m['medicamento'] ?? '',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.medication,
+                          color: Colors.teal.shade700,
+                          size: 28,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            medicamento?.toString() ?? texto.toString(),
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    _buildInfoRow('Mención detectada', texto.toString()),
+                    _buildInfoRow(
+                      'Confianza BETO',
+                      '${(confianzaValor * 100).toStringAsFixed(1)}%',
+                    ),
+                    _buildInfoRow(
+                      'Coincidencia en catálogo',
+                      coincide ? 'Sí' : 'No',
+                    ),
+                    if (medicamentoId != null)
+                      _buildInfoRow(
+                        'ID del medicamento',
+                        medicamentoId.toString(),
+                      ),
+                    if (tipoCoincidencia != null)
+                      _buildInfoRow(
+                        'Tipo de coincidencia',
+                        tipoCoincidencia.toString(),
+                      ),
+                    if (estadoCatalogo != null)
+                      _buildInfoRow(
+                        'Estado del catálogo',
+                        estadoCatalogo.toString(),
+                      ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: coincide
+                            ? Colors.green.shade50
+                            : Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        coincide
+                            ? 'Medicamento identificado en el catálogo NeuroMedX.'
+                            : 'Mención detectada, pero sin coincidencia confirmada en el catálogo.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: coincide
+                              ? Colors.green.shade900
+                              : Colors.orange.shade900,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text("Tipo: ${m['info']['tipo'] ?? ''}"),
-                    Text("Descripción: ${m['info']['descripcion'] ?? ''}"),
-                    Text("Usos: ${m['info']['usos'] ?? ''}"),
-                    Text("Reacciones: ${m['info']['reacciones'] ?? ''}"),
-                    Text("Presentación: ${m['info']['presentacion'] ?? ''}"),
-                    Text(
-                      "Contraindicaciones: ${m['info']['contraindicaciones'] ?? ''}",
-                    ),
-                    //Text("Dosis: ${m['info']['dosis'] ?? ''}"),
                   ],
                 ),
               ),
@@ -274,6 +271,29 @@ class _MedicationScreenState extends State<MedicationScreen>
       }).toList(),
     );
   }
+
+  Widget _buildInfoRow(String titulo, String valor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 155,
+            child: Text(
+              '$titulo:',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(child: Text(valor)),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // INTERFAZ PRINCIPAL
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {
@@ -292,7 +312,7 @@ class _MedicationScreenState extends State<MedicationScreen>
                   Column(
                     children: [
                       Text(
-                        "Buscador inteligente",
+                        'Buscador inteligente',
                         textAlign: TextAlign.center,
                         style: GoogleFonts.poppins(
                           fontSize: 26,
@@ -302,7 +322,7 @@ class _MedicationScreenState extends State<MedicationScreen>
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        "Encuentra información médica confiable al instante",
+                        'Detección inteligente de medicamentos con BETO',
                         textAlign: TextAlign.center,
                         style: GoogleFonts.poppins(
                           fontSize: 14,
@@ -311,10 +331,9 @@ class _MedicationScreenState extends State<MedicationScreen>
                       ),
                     ],
                   ),
-
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 18),
                   Text(
-                    "Busca tu medicamento",
+                    'Escribe el texto que deseas analizar',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.poppins(
                       fontSize: 16,
@@ -324,12 +343,19 @@ class _MedicationScreenState extends State<MedicationScreen>
                   const SizedBox(height: 20),
                   TextField(
                     controller: _controller,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _buscarMedicamento(),
                     decoration: InputDecoration(
-                      hintText: "Ej. Paracetamol",
+                      hintText: 'Ej. Tomé paracetamol de 500 mg',
                       prefixIcon: const Icon(Icons.search, color: Colors.teal),
                       filled: true,
                       fillColor: Colors.white,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 18),
+                      contentPadding: const EdgeInsets.symmetric(
+                        vertical: 18,
+                        horizontal: 12,
+                      ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(20),
                         borderSide: BorderSide.none,
@@ -338,26 +364,57 @@ class _MedicationScreenState extends State<MedicationScreen>
                         icon: const Icon(Icons.clear),
                         onPressed: () {
                           _controller.clear();
-                          _buscarMedicamento("");
+                          _medicationController.limpiar();
                         },
                       ),
                     ),
-                    onChanged: _buscarMedicamento,
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _medicationController.loading
+                          ? null
+                          : _buscarMedicamento,
+                      icon: const Icon(Icons.psychology),
+                      label: const Text('Analizar con BETO'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.teal.shade700,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 20),
-                  _loading
-                      ? Column(
-                          children: [
-                            const SizedBox(height: 30),
-                            const CircularProgressIndicator(color: Colors.teal),
-                            const SizedBox(height: 10),
-                            Text(
-                              "Cargando modelo médico...",
-                              style: GoogleFonts.poppins(fontSize: 13),
-                            ),
-                          ],
-                        )
-                      : _buildSearchResults(),
+                  _buildSearchResults(),
+                  const SizedBox(height: 20),
+                  Card(
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.alarm_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      title: const Text('Recordatorios de medicacion'),
+                      subtitle: const Text('Configura tus horarios diarios'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () {
+                        final uid =
+                            AutorizacionSesionService.instancia.uidAutorizado;
+
+                        if (uid == null) return;
+
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                RecordatoriosMedicacionScreen(uidEsperado: uid),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -365,18 +422,5 @@ class _MedicationScreenState extends State<MedicationScreen>
         );
       },
     );
-  }
-}
-
-extension ListReshape on List {
-  List<List<dynamic>> reshape(List<int> shape) {
-    if (shape.length != 2) throw Exception("Solo soporta 2D");
-    int rows = shape[0], cols = shape[1];
-    if (length != rows * cols) throw Exception("Dimensiones no coinciden");
-    List<List<dynamic>> result = [];
-    for (int i = 0; i < rows; i++) {
-      result.add(sublist(i * cols, (i + 1) * cols));
-    }
-    return result;
   }
 }

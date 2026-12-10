@@ -1,11 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
-    id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("org.jetbrains.kotlin.android")
     id("dev.flutter.flutter-gradle-plugin")
-    id("com.google.gms.google-services") // Aplicar el complemento de Google Services
-    
+    id("com.google.gms.google-services")
+}
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties()
 
+if (keystorePropertiesFile.isFile) {
+    keystorePropertiesFile.inputStream().use {
+        keystoreProperties.load(it)
+    }
 }
 
 android {
@@ -17,10 +24,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
         isCoreLibraryDesugaringEnabled = true  // ✅ habilitar desugaring
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
     }
 
     defaultConfig {
@@ -38,20 +41,54 @@ android {
         implementation("com.google.firebase:firebase-auth")
         implementation("com.google.firebase:firebase-firestore")
         coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3") // ✅ ya estaba
-        implementation ("org.tensorflow:tensorflow-lite:2.16.1")
+    }
 
-   
-        implementation ("org.tensorflow:tensorflow-lite-select-tf-ops:2.16.1")
+    signingConfigs {
+        create("release") {
+            if (keystorePropertiesFile.isFile) {
+                storeFile = file(
+                    requireNotNull(
+                        keystoreProperties.getProperty("storeFile")
+                    )
+                )
+                storePassword = requireNotNull(
+                    keystoreProperties.getProperty("storePassword")
+                )
+                keyPassword = requireNotNull(
+                    keystoreProperties.getProperty("keyPassword")
+                )
+                keyAlias = requireNotNull(
+                    keystoreProperties.getProperty("keyAlias")
+                )
+            }
+        }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
-
+kotlin {
+    compilerOptions {
+        jvmTarget.set(
+            org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+        )
+    }
+}
 
 flutter {
     source = "../.."
+}
+
+
+tasks.configureEach {
+    if (name == "validateSigningRelease") {
+        doFirst {
+            check(keystorePropertiesFile.isFile) {
+                "Faltan las credenciales de firma de produccion."
+            }
+        }
+    }
 }

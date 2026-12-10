@@ -1,19 +1,11 @@
-import 'dart:convert';
-import 'dart:io';
-
+import '../widgets/ruta_privada.dart';
 import 'package:carousel_slider/carousel_slider.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:http/http.dart' as http;
-import 'package:logger/logger.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:tflite_flutter/tflite_flutter.dart';
 
-//import 'medication_screen.dart';
-//import 'monitoring_screen.dart';
+import '../controllers/home_controller.dart';
+import 'geolocation_screen.dart';
+import '../widgets/campana_notificaciones.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -23,40 +15,39 @@ class HomeScreen extends StatefulWidget {
 }
 
 class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
+  // ============================================================
+  // CONTROLADORES
+  // ============================================================
+
   final TextEditingController _symptomController = TextEditingController();
 
-  Interpreter? _interpreter;
-  bool _isModelReady = false;
-  String _predictionResult = "";
+  late final HomeController _homeController;
+
+  // ============================================================
+  // ANIMACIONES
+  // ============================================================
 
   late AnimationController _gradientController;
   late Animation<Color?> _backgroundAnimation;
+
   late AnimationController _greetingController;
   late Animation<Offset> _slideAnimation;
   late Animation<double> _fadeAnimation;
-  late FlutterTts _flutterTts;
 
-  final List<dynamic> _diseasesData = [];
-  final Map<String, List<String>> symptomDictionary = {};
-  var logger = Logger();
+  // ============================================================
+  // INICIALIZACIÓN
+  // ============================================================
 
   @override
   void initState() {
     super.initState();
 
-    _flutterTts = FlutterTts()
-      ..setLanguage("es-MX")
-      ..setSpeechRate(0.5)
-      ..setVolume(1.0)
-      ..setPitch(1.0);
+    _homeController = HomeController();
 
     _gradientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 5),
     )..repeat(reverse: true);
-
-    final user = FirebaseAuth.instance.currentUser;
-    if (user != null) {}
 
     _backgroundAnimation = ColorTween(
       begin: Colors.white,
@@ -77,213 +68,37 @@ class HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       begin: 0,
       end: 1,
     ).animate(_greetingController);
-    _greetingController.forward();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _checkAndUpdateModel();
-    });
-  } //
 
-  // Esta función es la que se encarga de verificar si hay una nueva versión del modelo de TensorFlow Lite disponible en GitHub. Si hay una nueva versión o si el modelo no existe localmente, lo descarga y lo guarda en el almacenamiento del dispositivo. Luego, carga el modelo en memoria y también carga los datos de enfermedades desde un archivo JSON, ya sea desde la red o desde los assets locales. Finalmente, muestra un mensaje al usuario indicando que el modelo y las enfermedades han sido cargados correctamente.
-  Future<void> _checkAndUpdateModel() async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-
-      final versionFile = File('${dir.path}/version.txt');
-      String localVersion = '0';
-      if (versionFile.existsSync()) {
-        localVersion = await versionFile.readAsString();
-      }
-
-      final versionUrl =
-          'https://raw.githubusercontent.com/XanderM30/RedNeuronal/main/version.txt';
-      String remoteVersion = localVersion;
-      try {
-        final versionResponse = await http.get(Uri.parse(versionUrl));
-        if (versionResponse.statusCode == 200) {
-          remoteVersion = versionResponse.body.trim();
-        }
-      } catch (_) {
-        debugPrint("No hay internet, se usará versión local");
-      }
-
-      bool needUpdate = remoteVersion != localVersion;
-
-      final modelFile = File('${dir.path}/modelo_enfermedades.tflite');
-      if (needUpdate || !modelFile.existsSync()) {
-        final modelUrl =
-            'https://raw.githubusercontent.com/XanderM30/RedNeuronal/main/modelo_enfermedades.tflite';
-        try {
-          final modelResponse = await http.get(Uri.parse(modelUrl));
-          if (modelResponse.statusCode == 200) {
-            await modelFile.writeAsBytes(modelResponse.bodyBytes);
-          }
-        } catch (_) {
-          debugPrint("No se pudo descargar modelo");
-        }
-      }
-      final jsonFile = File('${dir.path}/control_red.json');
-      if (needUpdate || !jsonFile.existsSync()) {
-        try {
-          final jsonUrl =
-              'https://raw.githubusercontent.com/XanderM30/RedNeuronal/main/control_red.json';
-          final jsonResponse = await http.get(Uri.parse(jsonUrl));
-          if (jsonResponse.statusCode == 200) {
-            await jsonFile.writeAsBytes(jsonResponse.bodyBytes);
-          }
-        } catch (_) {
-          debugPrint("No se pudo descargar JSON, se usará assets");
-          if (!jsonFile.existsSync()) {
-            final assetData = await rootBundle.loadString(
-              'assets/control_red.json',
-            );
-            await jsonFile.writeAsString(assetData);
-          }
-        }
-      }
-
-      if (needUpdate) await versionFile.writeAsString(remoteVersion);
-
-      if (modelFile.existsSync()) {
-        try {
-          _interpreter = Interpreter.fromFile(modelFile);
-        } catch (e) {
-          debugPrint("Error cargando modelo: $e");
-        }
-      }
-if (!mounted) return;
-
-if (_interpreter != null) {
-  setState(() {
-    _isModelReady = true;
-  });
-} 
-      String jsonString = jsonFile.existsSync()
-          ? await jsonFile.readAsString()
-          : await rootBundle.loadString('assets/control_red.json');
-
-      final List<dynamic> diseasesList = jsonDecode(jsonString);
-      _diseasesData.clear();
-      _diseasesData.addAll(diseasesList);
-
-      symptomDictionary.clear();
-      for (var disease in diseasesList) {
-        if (disease['sintomas'] != null) {
-          for (var symptom in disease['sintomas']) {
-            final key = symptom.toString().toLowerCase();
-            symptomDictionary.putIfAbsent(key, () => [key]);
-          }
-        }
-      }
-
-      if (!mounted) return;
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.showSnackBar(
-        const SnackBar(content: Text("🆕 Modelo y enfermedades cargados!")),
-      );
-    } catch (e) {
-      debugPrint("Error actualizando modelo: $e");
-      if (!mounted) return;
-
-      final messenger = ScaffoldMessenger.of(context);
-      messenger.showSnackBar(
-        SnackBar(content: Text("Error actualizando modelo: $e")),
-      );
-    }
     _greetingController.forward();
   }
 
-  // Esta función es la que se encarga de analizar los síntomas ingresados por el usuario y generar las predicciones utilizando el modelo de TensorFlow Lite. Primero, normaliza el texto de entrada para mejorar la coincidencia con los síntomas del dataset. Luego, crea un vector de entrada basado en la presencia de síntomas y ejecuta el modelo para obtener las predicciones, que finalmente se muestran al usuario y se leen en voz alta.
-  Future<void> analyzeSymptoms() async {
-    if (!_isModelReady || _interpreter == null) return;
-
-    String inputText = _symptomController.text.toLowerCase().trim();
-    if (inputText.isEmpty) return;
-
-    String normalize(String text) {
-      text = text.toLowerCase();
-      final accents = 'áéíóúü';
-      final replacements = 'aeiouu';
-      for (int i = 0; i < accents.length; i++) {
-        text = text.replaceAll(accents[i], replacements[i]);
-      }
-      text = text.replaceAll(RegExp(r'[^\w\s]'), '');
-      return text;
-    }
-
-    inputText = normalize(inputText);
-
-    final allSymptoms = <String>[];
-    for (var disease in _diseasesData) {
-      if (disease['sintomas'] != null) {
-        for (var s in disease['sintomas']) {
-          final normalizedSymptom = normalize(s.toString().trim());
-          if (!allSymptoms.contains(normalizedSymptom)) {
-            allSymptoms.add(normalizedSymptom);
-          }
-        }
-      }
-    }
-    //
-    List<double> inputVector = List.filled(allSymptoms.length, 0.0);
-    for (int i = 0; i < allSymptoms.length; i++) {
-      final symptom = allSymptoms[i];
-      for (var word in inputText.split(RegExp(r'\s+'))) {
-        if (symptom.contains(word) || word.contains(symptom)) {
-          inputVector[i] = 1.0;
-          break;
-        }
-      }
-    }
-    //
-    final outputShape = _interpreter!.getOutputTensor(0).shape;
-    var output = List.generate(
-      outputShape[0],
-      (_) => List.filled(outputShape[1], 0.0),
-    );
-
-    _interpreter!.run([inputVector], output);
-
-    final diseaseNames = _diseasesData
-        .map((d) => d['nombre'].toString())
-        .toList();
-
-    final predictions = <Map<String, double>>[];
-    for (int i = 0; i < diseaseNames.length; i++) {
-      predictions.add({diseaseNames[i]: output[0][i]});
-    }
-
-    predictions.sort((a, b) => b.values.first.compareTo(a.values.first));
-
-    String result = "Predicciones:\n";
-    int top = predictions.length > 3 ? 3 : predictions.length;
-    for (int i = 0; i < top; i++) {
-      final entry = predictions[i];
-      final name = entry.keys.first;
-      final value = (entry.values.first * 100).toStringAsFixed(1);
-      result += "$name: $value%\n";
-    }
-
-if (!mounted) return;
-
-setState(() {
-  _predictionResult = result.trim();
-});    await _flutterTts.speak(_predictionResult);
-  }
+  // ============================================================
+  // LIBERAR RECURSOS
+  // ============================================================
 
   @override
   void dispose() {
     _gradientController.dispose();
-    //_greetingController.dispose();
-
-    _flutterTts.stop();
-
+    _greetingController.dispose();
     _symptomController.dispose();
-
-    _interpreter?.close();
-    _interpreter = null;
+    _homeController.dispose();
 
     super.dispose();
   }
+
+  // ============================================================
+  // SOLICITAR ANÁLISIS AL CONTROLADOR
+  // ============================================================
+
+  void _analyzeSymptoms() {
+    FocusScope.of(context).unfocus();
+
+    _homeController.analyzeSymptoms(_symptomController.text);
+  }
+
+  // ============================================================
+  // ENTRADA DE SÍNTOMAS
+  // ============================================================
 
   Widget buildSymptomInput() {
     return Column(
@@ -307,8 +122,13 @@ setState(() {
               Expanded(
                 child: TextField(
                   controller: _symptomController,
+                  enabled: !_homeController.isAnalyzing,
+                  maxLength: 2000,
+                  minLines: 1,
+                  maxLines: 4,
                   decoration: InputDecoration(
-                    hintText: "Describe tus síntomas...",
+                    hintText: 'Describe tus síntomas...',
+                    counterText: '',
                     prefixIcon: const Icon(Icons.search, color: Colors.teal),
                     filled: true,
                     fillColor: Colors.white,
@@ -322,13 +142,17 @@ setState(() {
             ],
           ),
         ),
+
         const SizedBox(height: 12),
+
         SizedBox(
           width: double.infinity,
           child: ElevatedButton(
-            onPressed: analyzeSymptoms, // Llama a la función de análisis
+            onPressed: _homeController.isAnalyzing ? null : _analyzeSymptoms,
+
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.teal.shade600,
+              disabledBackgroundColor: Colors.teal.shade300,
               padding: const EdgeInsets.symmetric(vertical: 18),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(25),
@@ -336,44 +160,152 @@ setState(() {
               elevation: 8,
               shadowColor: Colors.teal.withValues(alpha: 0.4),
             ),
-            child: Text(
-              "Analizar síntomas",
-              style: GoogleFonts.poppins(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: Colors.white,
-              ),
-            ),
+
+            child: _homeController.isAnalyzing
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2.5,
+                        ),
+                      ),
+
+                      const SizedBox(width: 12),
+
+                      Text(
+                        'Analizando...',
+                        style: GoogleFonts.poppins(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    'Analizar síntomas',
+                    style: GoogleFonts.poppins(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
           ),
         ),
       ],
     );
   }
 
+  // ============================================================
+  // TARJETA DE RESULTADOS
+  // ============================================================
+
+  Widget _buildResultCard() {
+    final isAlert = _homeController.isAlert;
+
+    final primaryColor = isAlert ? Colors.red.shade800 : Colors.teal.shade800;
+
+    final backgroundColor = isAlert ? Colors.red.shade50 : Colors.teal.shade50;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isAlert ? Colors.red.shade300 : Colors.teal.shade100,
+        ),
+      ),
+
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isAlert
+                    ? Icons.warning_amber_rounded
+                    : Icons.health_and_safety_outlined,
+                color: primaryColor,
+                size: 28,
+              ),
+
+              const SizedBox(width: 10),
+
+              Expanded(
+                child: Text(
+                  isAlert ? 'Alerta de salud' : 'Resultado del análisis',
+                  style: GoogleFonts.poppins(
+                    color: primaryColor,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+
+              IconButton(
+                tooltip: 'Cerrar resultado',
+                onPressed: _homeController.isAnalyzing
+                    ? null
+                    : _homeController.clearResults,
+                icon: Icon(Icons.close, color: primaryColor),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 12),
+
+          SelectableText(
+            _homeController.predictionResult,
+            style: GoogleFonts.poppins(
+              fontSize: 14,
+              height: 1.6,
+              color: isAlert ? Colors.red.shade900 : Colors.grey.shade800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // RECOMENDACIONES DE SALUD
+  // ============================================================
+
   final List<String> testTips = [
-    "Bebe suficiente agua todos los días",
-    "Realiza estiramientos por la mañana",
-    "Duerme al menos 7 horas",
-    "Evita el exceso de azúcar",
-    "Camina 30 minutos diarios",
-    "Incluye frutas y verduras en tu dieta",
-    "Lávate las manos con frecuencia",
-    "Practica técnicas de relajación",
-    "Mantén una postura correcta",
-    "Consulta a tu médico regularmente",
-    "Usa protector solar al salir",
-    "Evita el consumo excesivo de alcohol",
-    "Realiza chequeos médicos anuales",
+    'Bebe suficiente agua todos los días',
+    'Realiza estiramientos por la mañana',
+    'Duerme al menos 7 horas',
+    'Evita el exceso de azúcar',
+    'Camina 30 minutos diarios',
+    'Incluye frutas y verduras en tu dieta',
+    'Lávate las manos con frecuencia',
+    'Practica técnicas de relajación',
+    'Mantén una postura correcta',
+    'Consulta a tu médico regularmente',
+    'Usa protector solar al salir',
+    'Evita el consumo excesivo de alcohol',
+    'Realiza chequeos médicos anuales',
   ];
+
+  // ============================================================
+  // CARRUSEL DE RECOMENDACIONES
+  // ============================================================
 
   Widget buildTipsCarousel() {
     return CarouselSlider(
       options: CarouselOptions(
-        height: 120, // esto sirve para que el carrusel no se vea tan pequeño
+        height: 120,
         autoPlay: true,
         enlargeCenterPage: true,
         viewportFraction: 0.85,
       ),
+
       items: testTips.map((tip) {
         return Container(
           margin: const EdgeInsets.symmetric(horizontal: 5),
@@ -382,6 +314,7 @@ setState(() {
             color: Colors.teal.shade300,
             borderRadius: BorderRadius.circular(15),
           ),
+
           child: Center(
             child: Text(
               tip,
@@ -398,9 +331,220 @@ setState(() {
     );
   }
 
+  // ============================================================
+  // TARJETA DE GEOLOCALIZACIÓN
+  // ============================================================
+
+  Widget _buildMisMedicosCard() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(25),
+      elevation: 5,
+      shadowColor: Colors.teal.withValues(alpha: 0.3),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(25),
+        onTap: () {
+          Navigator.pushNamed(context, '/mis-medicos');
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.teal.shade50,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Icon(
+                  Icons.medical_services_outlined,
+                  color: Colors.teal.shade700,
+                  size: 35,
+                ),
+              ),
+              const SizedBox(width: 15),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Mis médicos',
+                      style: GoogleFonts.poppins(
+                        color: Colors.teal.shade800,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Solicitudes, vinculaciones y permisos',
+                      style: GoogleFonts.poppins(
+                        color: Colors.grey.shade600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                color: Colors.teal.shade600,
+                size: 18,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideollamadasCard() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(25),
+      elevation: 5,
+      shadowColor: Colors.teal.withValues(alpha: 0.3),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(25),
+        onTap: () {
+          Navigator.pushNamed(context, '/videollamadas');
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.teal.shade50,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Icon(
+                  Icons.video_call_outlined,
+                  color: Colors.teal.shade700,
+                  size: 35,
+                ),
+              ),
+              const SizedBox(width: 15),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Videollamadas',
+                      style: GoogleFonts.poppins(
+                        color: Colors.teal.shade800,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Consulta con tus médicos autorizados',
+                      style: GoogleFonts.poppins(
+                        color: Colors.grey.shade600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                color: Colors.teal.shade600,
+                size: 18,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGeolocationCard() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(25),
+      elevation: 5,
+      shadowColor: Colors.teal.withValues(alpha: 0.3),
+
+      child: InkWell(
+        borderRadius: BorderRadius.circular(25),
+
+        onTap: () {
+          Navigator.push(
+            context,
+            RutaPrivada(builder: (_) => const GeolocationScreen()),
+          );
+        },
+
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.teal.shade50,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+
+                child: Icon(
+                  Icons.location_on_outlined,
+                  color: Colors.teal.shade700,
+                  size: 35,
+                ),
+              ),
+
+              const SizedBox(width: 15),
+
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Geolocalización',
+                      style: GoogleFonts.poppins(
+                        color: Colors.teal.shade800,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+
+                    const SizedBox(height: 4),
+
+                    Text(
+                      'Consulta tu ubicación actual',
+                      style: GoogleFonts.poppins(
+                        color: Colors.grey.shade600,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                color: Colors.teal.shade600,
+                size: 18,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // TARJETA DEL ASISTENTE DE SALUD
+  // ============================================================
+
   Widget _buildHealthAssistantCard() {
     return Container(
       padding: const EdgeInsets.all(20),
+
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [Colors.teal.shade600, Colors.teal.shade800],
@@ -414,13 +558,17 @@ setState(() {
           ),
         ],
       ),
+
       child: Row(
         children: [
           const Icon(Icons.health_and_safety, color: Colors.white, size: 50),
+
           const SizedBox(width: 15),
+
           Expanded(
             child: Text(
-              "Asistente de salud con IA\nAnaliza tus síntomas en segundos",
+              'Asistente de salud con IA\n'
+              'Orientación experimental de síntomas',
               textAlign: TextAlign.center,
               style: GoogleFonts.poppins(
                 color: Colors.white,
@@ -434,16 +582,44 @@ setState(() {
     );
   }
 
+  // ============================================================
+  // AVISO MÉDICO
+  // ============================================================
+
+  Widget _buildMedicalNotice() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+
+      child: Text(
+        'Tus síntomas se enviarán al servidor para su análisis. '
+        'Herramienta experimental de orientación. '
+        'No sustituye una consulta médica. '
+        'Ante una emergencia, llama al 911.',
+        textAlign: TextAlign.center,
+        style: GoogleFonts.poppins(
+          fontSize: 11,
+          color: Colors.grey.shade700,
+          height: 1.5,
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // INTERFAZ PRINCIPAL
+  // ============================================================
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      //backgroundColor: _backgroundAnimation.value ?? Colors.white,
       appBar: AppBar(
         elevation: 0,
         backgroundColor: Colors.transparent,
         centerTitle: true,
+        actions: const [CampanaNotificaciones()],
+
         title: Text(
-          "NeuroMedX",
+          'NeuroMedX',
           style: GoogleFonts.lobster(
             fontSize: 32,
             fontWeight: FontWeight.bold,
@@ -451,21 +627,25 @@ setState(() {
           ),
         ),
       ),
+
       body: AnimatedBuilder(
         animation: _backgroundAnimation,
-        builder: (context, child) {
-          return Container(
-            width: double.infinity,
-            height: double.infinity,
-            color: _backgroundAnimation.value ?? Colors.white,
-            padding: const EdgeInsets.all(16),
-            child: SingleChildScrollView(
+
+        child: ListenableBuilder(
+          listenable: _homeController,
+
+          builder: (context, child) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+
               child: Column(
                 children: [
                   const SizedBox(height: 5),
-                  // Tarjeta IA
+
+                  // Tarjeta principal de IA.
                   FadeTransition(
                     opacity: _fadeAnimation,
+
                     child: SlideTransition(
                       position: _slideAnimation,
                       child: _buildHealthAssistantCard(),
@@ -474,34 +654,49 @@ setState(() {
 
                   const SizedBox(height: 20),
 
-                  // Input síntomas
+                  // Entrada de síntomas.
                   buildSymptomInput(),
 
-                  const SizedBox(height: 20),
+                  // Aviso médico.
+                  _buildMedicalNotice(),
 
-                  // Resultado IA
-                  if (_predictionResult.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.teal.shade50,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        _predictionResult,
-                        style: GoogleFonts.poppins(fontSize: 14),
-                      ),
-                    ),
+                  // Resultado del servidor.
+                  if (_homeController.predictionResult.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _buildResultCard(),
+                  ],
 
                   const SizedBox(height: 20),
 
-                  // Carrusel de tips
-                  //buildFeatureGrid(),
-                  testTips.isNotEmpty ? const SizedBox(height: 5) : Container(),
+                  // Geolocalización.
+                  _buildMisMedicosCard(),
+
+                  const SizedBox(height: 20),
+
+                  _buildVideollamadasCard(),
+
+                  const SizedBox(height: 20),
+
+                  _buildGeolocationCard(),
+
+                  const SizedBox(height: 20),
+
+                  // Recomendaciones.
                   if (testTips.isNotEmpty) buildTipsCarousel(),
+
+                  const SizedBox(height: 20),
                 ],
               ),
-            ),
+            );
+          },
+        ),
+
+        builder: (context, child) {
+          return Container(
+            width: double.infinity,
+            height: double.infinity,
+            color: _backgroundAnimation.value ?? Colors.white,
+            child: child,
           );
         },
       ),

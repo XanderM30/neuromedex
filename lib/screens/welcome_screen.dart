@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'login_screen.dart';
+import 'validacion_sesion_screen.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
@@ -22,6 +22,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
   late Animation<double> _expandAnimation;
   late Animation<double> _fadeTextAnimation;
   late Animation<Color?> _backgroundAnimation;
+
+  Timer? _temporizadorNavegacion;
 
   bool _showText = false;
   final List<Offset> _particles = [];
@@ -77,25 +79,44 @@ class _WelcomeScreenState extends State<WelcomeScreen>
     _generateParticles();
 
     // Secuencia de animaciones
-    _dropController.forward().whenComplete(() async {
-      // Latidos uno por uno tipo corazón
+    unawaited(_ejecutarBienvenida());
+  }
+
+  Future<void> _ejecutarBienvenida() async {
+    try {
+      await _dropController.forward().orCancel;
+
       for (int i = 0; i < 4; i++) {
-        await _pulseController.forward();
-        await _pulseController.reverse();
+        if (!mounted) return;
+
+        await _pulseController.forward().orCancel;
+        await _pulseController.reverse().orCancel;
+
         await Future.delayed(const Duration(milliseconds: 150));
       }
 
-      _expandController.forward().whenComplete(() {
-        setState(() {
-          _showText = true;
-        });
-        Timer(const Duration(seconds: 2), () {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const LoginScreen()),
-          );
-        });
+      if (!mounted) return;
+
+      await _expandController.forward().orCancel;
+
+      if (!mounted) return;
+
+      setState(() {
+        _showText = true;
       });
-    });
+
+      _temporizadorNavegacion = Timer(const Duration(seconds: 2), () {
+        if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const ValidacionSesionScreen()),
+        );
+      });
+    } on TickerCanceled {
+      return;
+    }
   }
 
   void _generateParticles() {
@@ -106,6 +127,8 @@ class _WelcomeScreenState extends State<WelcomeScreen>
 
   @override
   void dispose() {
+    _temporizadorNavegacion?.cancel();
+    _temporizadorNavegacion = null;
     _dropController.dispose();
     _pulseController.dispose();
     _expandController.dispose();
@@ -196,7 +219,7 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                 if (_showText || _expandAnimation.value > 200)
                   Center(
                     child: FadeTransition(
-                      opacity: _fadeTextAnimation, 
+                      opacity: _fadeTextAnimation,
                       child: ScaleTransition(
                         scale: _fadeTextAnimation,
                         child: Text(

@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+
+import '../controllers/login_controller.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -17,6 +18,9 @@ class _LoginScreenState extends State<LoginScreen>
 
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
+  final LoginController _loginController = LoginController();
+
+  bool _correoNoVerificado = false;
 
   bool _isLoading = false;
   String? _errorMessage;
@@ -44,51 +48,130 @@ class _LoginScreenState extends State<LoginScreen>
     super.dispose();
   }
 
-  // 👇 Función para iniciar sesión
   Future<void> _loginUser() async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _correoNoVerificado = false;
     });
 
     try {
-      // Autenticación con Firebase Auth
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
+      final resultado = await _loginController.iniciarSesion(
+        correo: _emailController.text,
+        password: _passwordController.text,
       );
 
-      // Si llega aquí, el login fue exitoso
-      if (mounted) {
+      if (!mounted) return;
+
+      if (resultado['estado'] == 'correo_no_verificado') {
+        setState(() {
+          _correoNoVerificado = true;
+          _errorMessage = resultado['mensaje'];
+        });
+        return;
+      }
+
+      if (resultado['estado'] == 'correcto') {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Inicio de sesión exitoso ✅')),
+          const SnackBar(content: Text('Inicio de sesión exitoso')),
         );
 
-        // Aquí puedes navegar a tu pantalla principal
-        Navigator.pushReplacementNamed(context, '/main');
-        //Navigator.pushReplacementNamed(context, '/home');
+        Navigator.pushNamedAndRemoveUntil(
+          context,
+          '/validacion-sesion',
+          (route) => false,
+        );
       }
-    } on FirebaseAuthException catch (e) {
-      String message;
-      switch (e.code) {
-        case 'user-not-found':
-          message = 'No existe un usuario con ese correo.';
-          break;
-        case 'wrong-password':
-          message = 'Contraseña incorrecta.';
-          break;
-        case 'invalid-email':
-          message = 'Correo electrónico no válido.';
-          break;
-        default:
-          message = 'Error al iniciar sesión. Intenta nuevamente.';
-      }
+    } catch (error) {
+      if (!mounted) return;
 
       setState(() {
-        _errorMessage = message;
+        _errorMessage = error.toString().replaceFirst('Exception: ', '');
       });
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _reenviarCorreoVerificacion() async {
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      await _loginController.reenviarVerificacion(
+        correo: _emailController.text,
+        password: _passwordController.text,
+      );
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Correo de verificación enviado. Revisa tu bandeja de entrada.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _recuperarPassword() async {
+    if (_emailController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Introduce tu correo electrónico.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      await _loginController.recuperarPassword(_emailController.text);
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Si la cuenta existe, recibirás instrucciones para recuperar tu contraseña.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.toString().replaceFirst('Exception: ', '')),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
 
@@ -228,16 +311,41 @@ class _LoginScreenState extends State<LoginScreen>
                                       ),
                               ),
                             ),
+
                             if (_errorMessage != null) ...[
                               const SizedBox(height: 10),
                               Text(
                                 _errorMessage!,
+                                textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   color: Colors.redAccent,
                                   fontSize: 14,
                                 ),
                               ),
                             ],
+
+                            if (_correoNoVerificado) ...[
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                onPressed: _isLoading
+                                    ? null
+                                    : _reenviarCorreoVerificacion,
+                                icon: const Icon(
+                                  Icons.mark_email_unread_outlined,
+                                  color: Colors.tealAccent,
+                                ),
+                                label: const Text(
+                                  'Reenviar correo de verificación',
+                                  style: TextStyle(
+                                    color: Colors.tealAccent,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ],
+
+                            const SizedBox(height: 15),
+
                             const SizedBox(height: 15),
 
                             // Botón de crear cuenta
@@ -276,11 +384,14 @@ class _LoginScreenState extends State<LoginScreen>
                       ),
 
                       const SizedBox(height: 20),
-                      Text(
-                        "¿Olvidaste tu contraseña?",
-                        style: TextStyle(
-                          color: Colors.white.withAlpha(150),
-                          fontSize: 14,
+                      TextButton(
+                        onPressed: _isLoading ? null : _recuperarPassword,
+                        child: Text(
+                          "¿Olvidaste tu contraseña?",
+                          style: TextStyle(
+                            color: Colors.white.withAlpha(180),
+                            fontSize: 14,
+                          ),
                         ),
                       ),
                     ],

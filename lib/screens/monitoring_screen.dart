@@ -1,13 +1,17 @@
+import '../widgets/ruta_privada.dart';
+import '../controllers/pulsera_controller.dart';
+import '../models/medicion_pulsera.dart';
+import 'vinculacion_pulsera_screen.dart';
+
 import 'package:flutter/material.dart';
+import '../widgets/tarjeta_sincronizacion_pulsera.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'dart:async';
-import 'dart:math';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 class HealthRecord {
-  final String type; // glucosa o ritmo
+  final String type;
   final int value;
   final DateTime date;
 
@@ -15,59 +19,128 @@ class HealthRecord {
 }
 
 class MonitoringScreen extends StatefulWidget {
-  const MonitoringScreen({super.key});
+  final PulseraController controller;
+
+  const MonitoringScreen({super.key, required this.controller});
 
   @override
   State<MonitoringScreen> createState() => _MonitoringScreenState();
 }
 
 class _MonitoringScreenState extends State<MonitoringScreen> {
-  int heartRate = 72;
-  String bloodPressure = "120/80";
+  MedicionPulsera? _ultimaProcesada;
 
-  List<int> heartHistory = [];
-  List<HealthRecord> records = [];
+  final List<double> heartHistory = [];
+  final List<HealthRecord> records = [];
 
-  Timer? _timer;
+  MedicionPulsera? get _medicion {
+    final controller = widget.controller;
+
+    if (controller.cerrado || !controller.recibiendo) {
+      return null;
+    }
+
+    return controller.medicion;
+  }
+
+  bool get connected =>
+      !widget.controller.cerrado && widget.controller.conectado;
+
+  String get connectionMessage => widget.controller.cerrado
+      ? 'Sesión Bluetooth finalizada'
+      : widget.controller.descripcionEstado;
+
+  double? get heartRate {
+    final m = _medicion;
+
+    if (m == null ||
+        !m.contactoEstable ||
+        !m.calidadOptica ||
+        !m.bpmValida ||
+        m.posibleArtefacto ||
+        m.datosSimulados) {
+      return null;
+    }
+
+    return m.frecuenciaCardiaca;
+  }
+
+  int? get spo2 {
+    final m = _medicion;
+
+    if (m == null ||
+        !m.contactoEstable ||
+        !m.calidadOptica ||
+        !m.spo2Valida ||
+        m.posibleArtefacto ||
+        m.datosSimulados) {
+      return null;
+    }
+
+    return m.spo2;
+  }
+
+  DateTime? get lastUpdate => _medicion?.fechaRecepcion;
 
   @override
   void initState() {
     super.initState();
-    startSimulation();
+    widget.controller.addListener(_actualizarMediciones);
   }
 
-  void startSimulation() {
-    _timer = Timer.periodic(const Duration(seconds: 2), (timer) {
-      setState(() {
-        heartRate = 65 + Random().nextInt(40);
+  void _actualizarMediciones() {
+    if (!mounted) return;
 
-        heartHistory.add(heartRate);
-        if (heartHistory.length > 10) {
+    setState(() {
+      if (widget.controller.cerrado) {
+        heartHistory.clear();
+        records.clear();
+        _ultimaProcesada = null;
+        return;
+      }
+
+      final m = _medicion;
+
+      if (m == null) {
+        heartHistory.clear();
+        _ultimaProcesada = null;
+        return;
+      }
+
+      if (identical(m, _ultimaProcesada)) return;
+
+      _ultimaProcesada = m;
+
+      final bpm = heartRate;
+
+      if (bpm != null) {
+        heartHistory.add(bpm);
+
+        if (heartHistory.length > 30) {
           heartHistory.removeAt(0);
         }
-      });
+      }
     });
   }
 
   Color getHeartColor() {
-    if (heartRate < 60) return Colors.blue;
-    if (heartRate > 100) return Colors.red;
-    return Colors.green;
+    return heartRate == null ? Colors.grey : Colors.teal.shade700;
   }
 
   String getStatus() {
-    if (heartRate < 60) return "Bajo";
-    if (heartRate > 100) return "Alto";
-    return "Normal";
+    if (!connected) return 'Pulsera desconectada';
+    if (_medicion == null) return 'Esperando mediciones';
+    if (heartRate == null) return 'Lectura no disponible';
+    return 'Lectura recibida';
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    super.dispose(); //este 
+    widget.controller.removeListener(_actualizarMediciones);
+    super.dispose();
   }
 
-  // -------------------- UI CARDS --------------------
+  // TARJETAS
 
   Widget buildCard({required String title, required Widget child}) {
     return Container(
@@ -101,14 +174,64 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
-  // -------------------- HEART REAL TIME --------------------
+  // ESTADO DE CONEXIÓN
+
+  bool _abriendoVinculacion = false;
+
+  Future<void> abrirVinculacionPulsera() async {
+    final controller = widget.controller;
+
+    if (_abriendoVinculacion || controller.cerrado) return;
+
+    _abriendoVinculacion = true;
+
+    try {
+      await Navigator.of(context).push<void>(
+        RutaPrivada(
+          builder: (context) => ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => PopScope(
+              canPop: !controller.ocupado || controller.cerrado,
+              child: VinculacionPulseraScreen(controller: controller),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _abriendoVinculacion = false;
+    }
+  }
+
+  Widget buildConnectionStatus() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(
+          connected ? Icons.bluetooth_connected : Icons.bluetooth_disabled,
+          color: connected ? Colors.green : Colors.red,
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            connectionMessage,
+            style: GoogleFonts.poppins(
+              color: connected ? Colors.green : Colors.red,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // FRECUENCIA CARDÍACA
 
   Widget buildHeartRate() {
     return Column(
       children: [
         Icon(Icons.favorite, color: getHeartColor(), size: 50),
         Text(
-          "$heartRate BPM",
+          heartRate == null ? "-- BPM" : "${heartRate!.toStringAsFixed(1)} BPM",
           style: GoogleFonts.poppins(
             fontSize: 28,
             fontWeight: FontWeight.bold,
@@ -120,9 +243,142 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
-  // -------------------- AGREGAR REGISTROS --------------------
+  // OXÍGENO
+
+  Widget buildSpO2() {
+    return Column(
+      children: [
+        const Icon(Icons.air, color: Colors.blue, size: 45),
+        Text(
+          spo2 == null ? "-- %" : "$spo2 %",
+          style: GoogleFonts.poppins(
+            fontSize: 26,
+            fontWeight: FontWeight.bold,
+            color: Colors.blue,
+          ),
+        ),
+        const Text("Saturación de oxígeno"),
+      ],
+    );
+  }
+
+  // MOVIMIENTO
+
+  Widget buildMovement() {
+    final m = _medicion;
+    final valido = m?.movimientoValido == true;
+
+    return Column(
+      children: [
+        Icon(Icons.directions_walk, size: 42, color: Colors.teal.shade700),
+        const SizedBox(height: 10),
+        Text(
+          valido ? m!.nombreMovimiento : 'Sin datos',
+          style: GoogleFonts.poppins(
+            fontSize: 20,
+            fontWeight: FontWeight.w600,
+            color: Colors.teal.shade700,
+          ),
+        ),
+        const Divider(),
+        _filaMedicion(
+          'Aceleración',
+          valido && m?.aceleracion != null
+              ? '${m!.aceleracion!.toStringAsFixed(3)} g'
+              : '--',
+        ),
+        _filaMedicion(
+          'Velocidad angular',
+          valido && m?.velocidadAngular != null
+              ? '${m!.velocidadAngular!.toStringAsFixed(1)} °/s'
+              : '--',
+        ),
+      ],
+    );
+  }
+
+  Widget _filaMedicion(String nombre, String valor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(nombre, style: GoogleFonts.poppins(fontSize: 13)),
+          ),
+          Text(valor, style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
+  Widget _indicadorCalidad(String nombre, bool? estado) {
+    final color = estado == null
+        ? Colors.grey
+        : estado
+        ? Colors.green.shade700
+        : Colors.orange.shade800;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Icon(
+            estado == null
+                ? Icons.remove_circle_outline
+                : estado
+                ? Icons.check_circle_outline
+                : Icons.info_outline,
+            color: color,
+            size: 21,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(nombre, style: GoogleFonts.poppins(fontSize: 13)),
+          ),
+          Text(
+            estado == null
+                ? '--'
+                : estado
+                ? 'Sí'
+                : 'No',
+            style: TextStyle(color: color, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget buildQuality() {
+    final m = _medicion;
+
+    return Column(
+      children: [
+        _indicadorCalidad('Contacto estable', m?.contactoEstable),
+        _indicadorCalidad('Calidad óptica válida', m?.calidadOptica),
+        _indicadorCalidad(
+          'Reposo estable',
+          m?.movimientoValido == true ? m!.reposoEstable : null,
+        ),
+        _indicadorCalidad(
+          'Sin artefactos detectados',
+          m == null ? null : !m.posibleArtefacto,
+        ),
+        const Divider(),
+        const Text(
+          'Prototipo experimental. Las mediciones no '
+          'constituyen un diagnóstico clínico.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+      ],
+    );
+  }
+
+  // AGREGAR REGISTROS MANUALES
 
   void showAddRecordDialog(String type) {
+    if (widget.controller.cerrado) return;
+
     final controller = TextEditingController();
 
     showDialog(
@@ -145,7 +401,11 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
             ElevatedButton(
               onPressed: () {
                 final value = int.tryParse(controller.text);
-                if (value != null) {
+
+                if (value != null &&
+                    value > 0 &&
+                    mounted &&
+                    !widget.controller.cerrado) {
                   setState(() {
                     records.add(
                       HealthRecord(
@@ -155,6 +415,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
                       ),
                     );
                   });
+
                   Navigator.pop(context);
                 }
               },
@@ -166,8 +427,11 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
-  // -------------------- EXPORTAR PDF --------------------
+  // EXPORTAR PDF
+
   Future<void> exportToPDF() async {
+    if (widget.controller.cerrado) return;
+
     final pdf = pw.Document();
 
     final glucosa = records.where((r) => r.type == "glucosa").toList();
@@ -177,7 +441,6 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       pw.MultiPage(
         margin: const pw.EdgeInsets.all(24),
         build: (context) => [
-          // 🧠 TÍTULO
           pw.Center(
             child: pw.Text(
               "NeuroMedX - Reporte de Salud",
@@ -188,34 +451,35 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
               ),
             ),
           ),
-
           pw.SizedBox(height: 10),
-
           pw.Center(
             child: pw.Text(
               "Fecha: ${DateTime.now().day}/${DateTime.now().month}/${DateTime.now().year}",
               style: const pw.TextStyle(fontSize: 12),
             ),
           ),
-
           pw.Divider(),
 
-          // ❤️ FRECUENCIA ACTUAL
           pw.Text(
             "Frecuencia Cardíaca Actual",
             style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
           ),
+          pw.Text(
+            "${heartRate?.toStringAsFixed(1) ?? 'Sin datos'} BPM\nEstado: ${getStatus()}",
+          ),
+          pw.SizedBox(height: 10),
 
-          pw.Text("$heartRate BPM\nEstado: ${getStatus()}"),
+          pw.Text("SpO2: ${spo2 ?? 'Sin datos'} %"),
+          pw.Text(
+            "Mediciones experimentales. "
+            "No constituyen un diagnóstico clínico.",
+          ),
 
           pw.SizedBox(height: 20),
-
-          // 🍬 GLUCOSA
           pw.Text(
             "Historial de Glucosa",
             style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
           ),
-
           pw.SizedBox(height: 10),
 
           ...glucosa.map(
@@ -237,13 +501,10 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           ),
 
           pw.SizedBox(height: 20),
-
-          // ❤️ RITMO
           pw.Text(
             "Historial de Ritmo Cardíaco",
             style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
           ),
-
           pw.SizedBox(height: 10),
 
           ...ritmo.map(
@@ -270,7 +531,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     await Printing.layoutPdf(onLayout: (format) async => pdf.save());
   }
 
-  // -------------------- LISTA HISTORIAL --------------------
+  // LISTA DE HISTORIAL
 
   Widget buildRecordList(String type) {
     final filtered = records.where((r) => r.type == type).toList().reversed;
@@ -302,7 +563,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
-  // -------------------- SECCIONES --------------------
+  // SECCIONES MANUALES
 
   Widget buildGlucoseSection() {
     return buildCard(
@@ -338,9 +599,13 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
-  // -------------------- HISTORIAL GRAFICO SIMPLE --------------------
+  // HISTORIAL EN TIEMPO REAL
 
   Widget buildHistory() {
+    if (heartHistory.isEmpty) {
+      return const Text("Esperando nuevas mediciones...");
+    }
+
     return SizedBox(
       height: 100,
       child: Row(
@@ -349,7 +614,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           return Expanded(
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 2),
-              height: value.toDouble(),
+              height: (value / 220 * 100).clamp(0, 100).toDouble(),
               decoration: BoxDecoration(
                 color: Colors.teal,
                 borderRadius: BorderRadius.circular(5),
@@ -361,10 +626,16 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
-  // -------------------- UI --------------------
+  // INTERFAZ
 
   @override
   Widget build(BuildContext context) {
+    if (widget.controller.cerrado) {
+      return const Scaffold(
+        body: Center(child: Text('La sesión de monitoreo ha finalizado.')),
+      );
+    }
+
     return Scaffold(
       backgroundColor: Colors.teal.shade50,
       appBar: AppBar(
@@ -372,7 +643,6 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           "Monitoreo de Salud",
           style: GoogleFonts.poppins(fontWeight: FontWeight.bold),
         ),
-        //backgroundColor: Colors.teal,
         centerTitle: true,
       ),
       body: Padding(
@@ -380,19 +650,70 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         child: SingleChildScrollView(
           child: Column(
             children: [
+              FilledButton.icon(
+                onPressed: widget.controller.cerrado
+                    ? null
+                    : abrirVinculacionPulsera,
+                icon: const Icon(Icons.bluetooth),
+                label: Text(
+                  connected
+                      ? 'Administrar pulsera'
+                      : 'Agregar pulsera NeuroMedX',
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              buildConnectionStatus(),
+
+              if (lastUpdate != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Text(
+                    "Última actualización: "
+                    "${lastUpdate!.hour.toString().padLeft(2, '0')}:"
+                    "${lastUpdate!.minute.toString().padLeft(2, '0')}:"
+                    "${lastUpdate!.second.toString().padLeft(2, '0')}",
+                    style: GoogleFonts.poppins(
+                      color: Colors.grey,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+
+              const SizedBox(height: 10),
+
               ElevatedButton.icon(
-                onPressed: exportToPDF,
+                onPressed: widget.controller.cerrado ? null : exportToPDF,
                 icon: const Icon(Icons.picture_as_pdf),
                 label: const Text("Exportar PDF"),
               ),
+
+              const SizedBox(height: 12),
+
+              TarjetaSincronizacionPulsera(controller: widget.controller),
+
+              const SizedBox(height: 12),
+
               buildCard(
                 title: "Frecuencia Cardíaca (Tiempo Real)",
                 child: buildHeartRate(),
               ),
-              buildGlucoseSection(),
-              buildHeartManualSection(),
+
+              buildCard(title: "Oxígeno en Sangre (SpO2)", child: buildSpO2()),
+
               buildCard(
-                title: "Historial en tiempo real",
+                title: "Movimiento de la Pulsera",
+                child: buildMovement(),
+              ),
+
+              buildCard(title: 'Calidad de medición', child: buildQuality()),
+
+              buildGlucoseSection(),
+
+              buildHeartManualSection(),
+
+              buildCard(
+                title: "Historial cardíaco reciente",
                 child: buildHistory(),
               ),
             ],

@@ -43,3 +43,63 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+
+# ==========================================
+# NeuroMedX Connect - Seguridad y privacidad
+# ==========================================
+
+# Credenciales y claves privadas
+.env
+.env.*
+!.env.example
+**/key.properties
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.key
+**/*service-account*.json
+**/*service_account*.json
+**/*credentials*.json
+**/*firebase-adminsdk*.json
+
+# Configuracion local de Android
+**/local.properties
+
+# Archivos generados y caches
+**/.gradle/
+**/.dart_tool/
+**/build/
+**/ephemeral/
+**/.cxx/
+**/.kotlin/
+
+# Respaldos locales
+*.bak
+*.bak.*
+*.backup
+*.old
+/lib/screens/monitoring_screen_respaldo.dart
+/pubspec_pre_ble.yaml
+
+# Registros experimentales y de compilacion
+/android/error_gradle.txt
+/android/manifest_error.txt
+/android/manifest_error_nuevo.txt
+/build_log.txt
+/build_verbose.txt
+/compilacion.txt
+
+# Capturas experimentales
+/flutter_01.png
+/flutter_02.png
+
+# Paquetes compilados
+*.apk
+*.aab
+
+
+# Copia local experimental no utilizada
+/third_party/flutter_tts/
