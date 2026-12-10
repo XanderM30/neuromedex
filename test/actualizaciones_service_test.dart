@@ -75,6 +75,37 @@ class ClienteControlado extends http.BaseClient {
 }
 
 void main() {
+  group('Contrato canonico de canales', () {
+    test(
+      'Identificador no autorizado rechazado antes de crear cliente',
+      () async {
+        final api = ActualizacionesService(
+          crearCliente: () {
+            fail('No debe crearse un cliente HTTP.');
+          },
+        );
+
+        await expectLater(
+          api.consultar(versionCodigo: 3, canal: 'stable'),
+          errorEsperado(TipoErrorActualizacion.parametrosInvalidos),
+        );
+      },
+    );
+
+    test('Respuesta con identificador no autorizado rechazada', () async {
+      final api = servicio((solicitud) async {
+        expect(solicitud.url.queryParameters['canal'], 'estable');
+
+        return respuestaJson(respuestaValida(instalada: 3, canal: 'stable'));
+      });
+
+      await expectLater(
+        api.consultar(versionCodigo: 3, canal: 'estable'),
+        errorEsperado(TipoErrorActualizacion.respuestaInvalida),
+      );
+    });
+  });
+
   group('Contrato HTTP', () {
     test('HTTPS, dominio, ruta y metodo oficiales', () async {
       final api = servicio((solicitud) async {

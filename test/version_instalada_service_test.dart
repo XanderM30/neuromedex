@@ -30,6 +30,15 @@ Matcher errorEsperado(TipoErrorVersionInstalada tipo) => throwsA(
 );
 
 void main() {
+  group('Contrato canonico de canales', () {
+    test('Identificador no autorizado stable rechazado', () async {
+      await expectLater(
+        servicio(canal: 'stable').obtener(),
+        errorEsperado(TipoErrorVersionInstalada.canalInvalido),
+      );
+    });
+  });
+
   group('Identificacion correcta', () {
     test('Informacion oficial de NeuroMedX', () async {
       final resultado = await servicio().obtener();

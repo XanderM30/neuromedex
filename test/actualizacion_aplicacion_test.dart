@@ -42,6 +42,37 @@ ActualizacionAplicacion interpretar(
 );
 
 void main() {
+  group('Contrato canonico de canales', () {
+    test('Identificador no autorizado en respuesta rechazado', () {
+      final datos = respuesta();
+      datos['canal'] = 'stable';
+
+      expect(() => interpretar(datos), throwsFormatException);
+    });
+
+    test('Identificador no autorizado en publicacion rechazado', () {
+      final datos = respuesta();
+      datos['ultima_version']['canal'] = 'stable';
+
+      expect(() => interpretar(datos), throwsFormatException);
+    });
+
+    test('Publicacion completa del canal estable aceptada', () {
+      final datos = respuesta();
+      datos['canal'] = 'estable';
+      datos['ultima_version']['canal'] = 'estable';
+
+      final resultado = ActualizacionAplicacion.fromJson(
+        datos,
+        codigoInstalado: datos['version_instalada'] as int,
+        canalSolicitado: 'estable',
+      );
+
+      expect(resultado.canal, 'estable');
+      expect(resultado.ultimaVersion?.canal, 'estable');
+    });
+  });
+
   group('Contrato estricto', () {
     test('Rechaza campo adicional en respuesta', () {
       final datos = respuesta();
